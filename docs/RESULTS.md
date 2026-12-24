@@ -50,5 +50,5 @@
 
 - 壓測：GitHub Actions `ubuntu-latest`（Ubuntu 26.04，4 核 16 GB）、Postgres 17、Redis 7、k6 2.4.0。
 - Django 版：Python 3.13.18、Django 6.1.4、gunicorn 27.0.1，程序數等於核心數，每個程序 4 個執行緒。
-- Rust 版：Rust 1.100.1、axum 0.8、SQLx 0.9、tokio 1，release 模式，單一程序。量 image 大小時用的是 Rust 1.97。
+- Rust 版：Rust 1.100.1、axum 0.8、SQLx 0.9、tokio 1，release 模式，單一程序。壓測和量 image 大小用同一版 Rust。
 - 兩版的資料庫連線數上限相同：核心數 × 4。

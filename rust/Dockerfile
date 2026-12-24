@@ -1,5 +1,5 @@
 # Only for measuring the image size (docs/RESULTS.md). Build from the repo root: docker build -f rust/Dockerfile .
-FROM rust:1.97-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /app
 COPY shared shared
 COPY rust rust
