@@ -1,0 +1,47 @@
+# Same Postgres and Redis versions, and the same localhost addresses, as .github/workflows/ci.yml.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/python:3.13
+    command: sleep infinity
+    init: true
+    # app and redis share db's network, so everything is on localhost and nothing is published outside.
+    network_mode: service:db
+    volumes:
+      - ../..:/workspaces:cached
+    environment:
+      PORT: 8000
+      TEST_MODE: 1
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tickets
+      REDIS_URL: redis://localhost:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: tickets
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -d tickets
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    network_mode: service:db
+    healthcheck:
+      test: redis-cli ping
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
