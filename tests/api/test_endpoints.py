@@ -72,6 +72,9 @@ def test_buy_event_not_found(api, event_id):
     pytest.param("", id="empty body"),
     pytest.param('{"user_id": "u1"', id="broken JSON"),
     pytest.param(b'{"user_id": "\xff"}', id="not UTF-8"),
+    # Valid JSON escapes for text that PostgreSQL cannot store.
+    pytest.param(r'{"user_id": "u\u0000"}', id="NUL"),
+    pytest.param(r'{"user_id": "u\ud800"}', id="half a surrogate pair"),
 ])
 def test_buy_bad_request(api, body):
     assert api.buy_raw(body) == BAD_REQUEST
