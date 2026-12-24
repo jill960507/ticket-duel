@@ -46,6 +46,10 @@ class Handler(BaseHTTPRequestHandler):
         route, server = f"{self.command} {self.path}", self.server
         if route == "POST /test/reset":
             return server.reset()
+        if server.bug == "redirect" and self.command == "GET":
+            if not self.path.endswith("/"):
+                return 301, {}
+            route = route.rstrip("/")
         if route == "GET /events/1":
             return 200, {"id": 1, "name": "Fake", "total": 100, "remaining": max(server.remaining, 0)}
         if match := re.fullmatch(r"GET /users/([^/]+)/orders", route):
@@ -64,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
         status, body = self.answer()
         data = json.dumps(body).encode()
         self.send_response(status)
+        if status == 301:
+            self.send_header("Location", self.path + "/")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

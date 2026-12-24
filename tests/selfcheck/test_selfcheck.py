@@ -48,6 +48,12 @@ def test_correct_server_passes(serve):
     assert failed == [], summary
 
 
+def test_redirect_is_not_followed(serve):
+    """A server that sends GET paths on to a trailing slash answers correctly there, but not on the spec's path."""
+    failed, summary = run_api_tests(serve("redirect"))
+    assert "test_event" in failed and "test_orders_of_someone_without_any" in failed, summary
+
+
 @pytest.mark.parametrize("bug", CAUGHT_BY)
 def test_bug_is_caught(serve, bug):
     failed, summary = run_api_tests(serve(bug))

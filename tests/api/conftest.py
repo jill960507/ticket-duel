@@ -28,7 +28,8 @@ class Api:
         # A session per request, so threads share nothing. trust_env=False: never send local calls to a proxy.
         with requests.Session() as session:
             session.trust_env = False
-            response = session.request(method, self.base_url + path, timeout=30, **kwargs)
+            # A redirect is a wrong answer: the spec's path itself has to respond.
+            response = session.request(method, self.base_url + path, timeout=30, allow_redirects=False, **kwargs)
         where = f"{method} {path} -> {response.status_code} {response.text[:200]!r}"
         assert response.headers.get("Content-Type", "").startswith("application/json"), f"not JSON: {where}"
         if expected_status is not None:
