@@ -62,9 +62,14 @@ jobs:
           cache-dependency-path: |
             django/requirements.txt
             tests/requirements.txt
+            tests/restart/requirements.txt
       - name: Install
         if: ${{ hashFiles('django/**') != '' }}
-        run: pip install -r django/requirements.txt -r tests/requirements.txt
+        run: pip install -r django/requirements.txt -r tests/requirements.txt -r tests/restart/requirements.txt
+      # Before the shared tests: these start and stop the server themselves, and that one stays running.
+      - name: Restart tests against the Django server
+        if: ${{ hashFiles('django/**') != '' }}
+        run: &restart-tests python -m pytest tests/restart --backend "$GITHUB_JOB"
       - name: Shared tests against the Django server
         if: ${{ hashFiles('django/**') != '' }}
         run: &shared-tests |
@@ -89,7 +94,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: tests/requirements.txt
+          cache-dependency-path: |
+            tests/requirements.txt
+            tests/restart/requirements.txt
       # Rust itself is preinstalled on the runner. This caches ~/.cargo and rust/target, keyed by Cargo.lock and rustc.
       - uses: Swatinem/rust-cache@v2
         if: ${{ hashFiles('rust/**') != '' }}
@@ -109,7 +116,10 @@ jobs:
         run: cargo build --release --locked
       - name: Install shared tests
         if: ${{ hashFiles('rust/**') != '' }}
-        run: pip install -r tests/requirements.txt
+        run: pip install -r tests/requirements.txt -r tests/restart/requirements.txt
+      - name: Restart tests against the Rust server
+        if: ${{ hashFiles('rust/**') != '' }}
+        run: *restart-tests
       - name: Shared tests against the Rust server
         if: ${{ hashFiles('rust/**') != '' }}
         run: *shared-tests

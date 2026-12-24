@@ -44,7 +44,7 @@
    - 409：`{"error": "sold_out"}`
    - 409：`{"error": "already_bought"}`
    - 404：`{"error": "not_found"}`
-   - 400：`{"error": "bad_request"}`（沒有 user\_id、不是字串、空字串，或超過 64 個字元）
+   - 400：`{"error": "bad_request"}`（沒有 user\_id、不是字串、空字串、超過 64 個字元，或含有資料庫存不了的字元：NUL、不成對的 surrogate）
 3. **查某人的訂單** `GET /users/{user_id}/orders`
    - 200：`[{"order_id": 42, "event_id": 1, "created_at": "..."}]`，沒有就回空陣列。
 4. **重設（只在測試用）** `POST /test/reset`

@@ -72,6 +72,9 @@ def test_buy_event_not_found(api, event_id):
     pytest.param("", id="empty body"),
     pytest.param('{"user_id": "u1"', id="broken JSON"),
     pytest.param(b'{"user_id": "\xff"}', id="not UTF-8"),
+    # Valid JSON escapes for text that PostgreSQL cannot store.
+    pytest.param(r'{"user_id": "u\u0000"}', id="NUL"),
+    pytest.param(r'{"user_id": "u\ud800"}', id="half a surrogate pair"),
 ])
 def test_buy_bad_request(api, body):
     assert api.buy_raw(body) == BAD_REQUEST
@@ -83,6 +86,20 @@ def test_buy_bad_request(api, body):
 def test_buy_accepts_64_characters(api, user_id):
     order_id = buy_ok(api, user_id)
     assert [order["order_id"] for order in api.orders(user_id)] == [order_id]
+
+
+# These are part of the address when looking up the orders, so they arrive percent-encoded.
+@pytest.mark.parametrize("user_id", ["a/b", "a\nb", "a b?c#d%2F"], ids=["slash", "line break", "other"])
+def test_orders_of_unusual_user_ids(api, user_id):
+    order_id = buy_ok(api, user_id)
+    assert [order["order_id"] for order in api.orders(user_id)] == [order_id]
+
+
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/events/1"), ("GET", "/events/1/buy"), ("POST", "/users/u1/orders"), ("GET", "/test/reset"),
+])
+def test_wrong_method(api, method, path):
+    assert api.request(method, path) == (405, {"error": "method_not_allowed"})
 
 
 def test_orders_of_someone_without_any(api):
