@@ -82,6 +82,7 @@ npm run -s pr -- ship <PR號>     # 審查通過 → 轉 Ready → 等 CI → �
 | --- | --- |
 | `scripts/serve.sh <django\|rust>` | 建好資料表，在前景啟動該版伺服器。讀環境變數 `PORT`、`DATABASE_URL`、`REDIS_URL`、`TEST_MODE`。Rust 用 release 模式 |
 | `tests/requirements.txt`、`tests/api/` | 共用測試，用 `pytest tests/api --base-url <網址>` 執行 |
+| `tests/restart/` | 重啟、寫入失敗、`TEST_MODE` 關閉的測試，自己啟動和停止伺服器，會清空訂單。用 `pytest tests/restart --backend <django\|rust>` 執行，和 `tests/api` 分開跑 |
 | `django/requirements.txt` | Django 版的相依套件，版本固定 |
 | `rust/Cargo.lock` | 要提交 |
 | `bench/run.sh <django\|rust> <次數>` | 自己啟動和停止該版伺服器，結果寫進 `bench/results/` |

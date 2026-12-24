@@ -1,0 +1,147 @@
+"""What tests/api cannot check over HTTP alone: restarting, failed database writes, and TEST_MODE being off.
+
+Starts and stops its own server, so no other server may be running on PORT. Deletes all orders in DATABASE_URL.
+
+    python -m pytest tests/restart --backend <django|rust>
+"""
+
+import json
+import os
+import signal
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+import psycopg
+import pytest
+import redis
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE_URL = f"http://127.0.0.1:{os.environ['PORT']}"
+KEYS = ["event:1:remaining", "event:1:buyers"]
+
+
+def call(method, path, body=None):
+    """Returns (status, JSON body)."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(BASE_URL + path, data, {"Content-Type": "application/json"}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def buy(user_id):
+    return call("POST", "/events/1/buy", {"user_id": user_id})
+
+
+def remaining():
+    return call("GET", "/events/1")[1]["remaining"]
+
+
+@pytest.fixture
+def serve(request):
+    @contextmanager
+    def run(test_mode="1"):
+        command = ["bash", "scripts/serve.sh", request.config.getoption("backend")]
+        # Its own process group, so that stopping it leaves nothing behind.
+        server = subprocess.Popen(
+            command, cwd=ROOT, env={**os.environ, "TEST_MODE": test_mode}, start_new_session=True
+        )
+        try:
+            deadline = time.monotonic() + 60
+            while True:
+                assert server.poll() is None, "the server stopped while starting"
+                assert time.monotonic() < deadline, "the server did not start in time"
+                try:
+                    call("GET", "/events/1")
+                    break
+                except (urllib.error.URLError, ConnectionError):
+                    time.sleep(0.2)
+            yield
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(server.pid, signal.SIGKILL)
+                server.wait()
+
+    return run
+
+
+@pytest.fixture
+def db():
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as connection:
+        yield connection
+
+
+@pytest.fixture
+def cache():
+    with redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True) as client:
+        yield client
+
+
+def test_restart_rebuilds_stock_and_buyers_from_the_database(serve, db, cache):
+    with serve():
+        call("POST", "/test/reset")
+    db.cursor().executemany(
+        "INSERT INTO orders (event_id, user_id) VALUES (1, %s)", [[f"early-{n}"] for n in range(99)]
+    )
+    cache.delete(*KEYS)
+
+    with serve():
+        assert remaining() == 1
+        assert buy("early-0") == (409, {"error": "already_bought"})
+        assert buy("last")[0] == 201
+        assert buy("too-late") == (409, {"error": "sold_out"})
+        assert buy("early-0") == (409, {"error": "already_bought"})
+        assert remaining() == 0
+
+
+def test_restart_overwrites_stale_redis_data(serve, cache):
+    with serve():
+        call("POST", "/test/reset")
+        assert buy("real")[0] == 201
+    cache.set(KEYS[0], 5)
+    cache.sadd(KEYS[1], "ghost")
+
+    with serve():
+        assert remaining() == 99
+        assert buy("ghost")[0] == 201
+        assert buy("real") == (409, {"error": "already_bought"})
+
+
+def test_failed_write_gives_the_ticket_back(serve, db):
+    with serve():
+        call("POST", "/test/reset")
+        # NOT VALID: existing rows are left alone, every new one is refused.
+        db.execute("ALTER TABLE orders ADD CONSTRAINT refuse_writes CHECK (false) NOT VALID")
+        try:
+            assert buy("unlucky") == (500, {"error": "internal_error"})
+        finally:
+            db.execute("ALTER TABLE orders DROP CONSTRAINT refuse_writes")
+        assert remaining() == 100
+        assert buy("unlucky")[0] == 201
+        assert remaining() == 99
+
+
+def test_unique_index_is_the_last_line_of_defence(serve, db, cache):
+    with serve():
+        call("POST", "/test/reset")
+        assert buy("twice")[0] == 201
+        cache.srem(KEYS[1], "twice")
+
+        assert buy("twice") == (409, {"error": "already_bought"})
+        assert remaining() == 99
+        assert cache.sismember(KEYS[1], "twice")
+        assert db.execute("SELECT count(*) FROM orders").fetchone() == (1,)
+
+
+def test_reset_does_not_exist_without_test_mode(serve):
+    with serve(test_mode="0"):
+        assert call("POST", "/test/reset") == (404, {"error": "not_found"})
