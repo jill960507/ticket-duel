@@ -1,0 +1,8 @@
+{
+  "baseBranch": "main",
+  "releaseBranch": null,
+  "stagingWorkflow": null,
+  "productionWorkflow": null,
+  "codexReview": true,
+  "timeZone": "Asia/Taipei"
+}

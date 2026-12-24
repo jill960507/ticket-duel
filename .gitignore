@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.dev.vars*
+private-data/
+*.xlsx
+__pycache__/
+.pytest_cache/
+.venv/
+target/
+bench/results/

@@ -1,0 +1,127 @@
+name: ci
+# Runs only for PRs that are ready for review: drafts are reviewed first at no Actions cost. Can also be started by hand.
+# The merge gate (tools/agent/pr.mjs) reads one job, `test`: it is green only when tools, django and rust all are.
+# A backend's steps are skipped until its folder exists; from then on every step must pass.
+# File conventions used here: docs/AGENT_PLAYBOOK.md, section 5.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Documents only: nothing to test. Keep in step with DOC_PATHS in tools/agent/pr.mjs (unit-tested).
+    paths-ignore:
+      - 'docs/**'
+      - '.claude/**'
+      - '*.md'
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  PORT: 8000
+  TEST_MODE: 1
+  DATABASE_URL: postgres://postgres:postgres@localhost:5432/tickets
+  REDIS_URL: redis://localhost:6379/0
+jobs:
+  tools:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+
+  django:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services: &services
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tickets
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -d tickets" --health-interval 2s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: ${{ hashFiles('django/**') != '' }}
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            django/requirements.txt
+            tests/requirements.txt
+      - name: Install
+        if: ${{ hashFiles('django/**') != '' }}
+        run: pip install -r django/requirements.txt -r tests/requirements.txt
+      - name: Shared tests against the Django server
+        if: ${{ hashFiles('django/**') != '' }}
+        run: &shared-tests |
+          bash scripts/serve.sh "$GITHUB_JOB" > server.log 2>&1 &
+          # Any HTTP answer means the server is up. A crashed server ends the wait at once.
+          for _ in $(seq 60); do
+            curl -s -o /dev/null "http://localhost:$PORT/events/1" && break
+            kill -0 $! 2>/dev/null || break
+            sleep 1
+          done
+          python -m pytest tests/api --base-url "http://localhost:$PORT" || { echo '--- server log ---'; tail -n 100 server.log; exit 1; }
+
+  rust:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services: *services
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: ${{ hashFiles('rust/**') != '' }}
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: tests/requirements.txt
+      # Rust itself is preinstalled on the runner. This caches ~/.cargo and rust/target, keyed by Cargo.lock and rustc.
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ hashFiles('rust/**') != '' }}
+        with:
+          workspaces: rust
+      - name: Format, lint and unit tests
+        if: ${{ hashFiles('rust/**') != '' }}
+        working-directory: rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      # Built here, so that waiting for the server below does not include compiling.
+      - name: Release build
+        if: ${{ hashFiles('rust/**') != '' }}
+        working-directory: rust
+        run: cargo build --release --locked
+      - name: Install shared tests
+        if: ${{ hashFiles('rust/**') != '' }}
+        run: pip install -r tests/requirements.txt
+      - name: Shared tests against the Rust server
+        if: ${{ hashFiles('rust/**') != '' }}
+        run: *shared-tests
+
+  test:
+    needs: [tools, django, rust]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "tools django rust: $RESULTS"
+          [ "$RESULTS" = "success success success" ]
