@@ -1,10 +1,10 @@
 """The API in docs/spec.md. An exception that is not caught here is answered by internal_error (500)."""
 
 import json
+from functools import wraps
 
 from django.db import IntegrityError
 from django.http import JsonResponse
-from django.views.decorators.http import require_GET, require_POST
 from psycopg.errors import UniqueViolation
 
 from . import stock
@@ -29,7 +29,24 @@ def internal_error(request):
     return _error(500, "internal_error")
 
 
-@require_GET
+def allow(method):
+    """Like Django's require_http_methods, which answers without JSON."""
+
+    def decorate(view):
+        @wraps(view)
+        def checked(request, **kwargs):
+            if request.method == method:
+                return view(request, **kwargs)
+            response = _error(405, "method_not_allowed")
+            response["Allow"] = method
+            return response
+
+        return checked
+
+    return decorate
+
+
+@allow("GET")
 def event(request, event_id):
     found = Event.objects.filter(id=event_id).first()
     if found is None:
@@ -54,7 +71,7 @@ def _read_user_id(request):
     return user_id
 
 
-@require_POST
+@allow("POST")
 def buy(request, event_id):
     user_id = _read_user_id(request)
     if user_id is None:
@@ -80,7 +97,7 @@ def buy(request, event_id):
     return JsonResponse({"order_id": order.id}, status=201)
 
 
-@require_GET
+@allow("GET")
 def user_orders(request, user_id):
     if "\0" in user_id:  # PostgreSQL refuses to even search for it, and nobody can have it.
         return JsonResponse([], safe=False)
@@ -90,7 +107,7 @@ def user_orders(request, user_id):
     )
 
 
-@require_POST
+@allow("POST")
 def reset(request):
     Order.objects.all().delete()
     stock.rebuild()

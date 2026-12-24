@@ -88,6 +88,20 @@ def test_buy_accepts_64_characters(api, user_id):
     assert [order["order_id"] for order in api.orders(user_id)] == [order_id]
 
 
+# These are part of the address when looking up the orders, so they arrive percent-encoded.
+@pytest.mark.parametrize("user_id", ["a/b", "a\nb", "a b?c#d%2F"], ids=["slash", "line break", "other"])
+def test_orders_of_unusual_user_ids(api, user_id):
+    order_id = buy_ok(api, user_id)
+    assert [order["order_id"] for order in api.orders(user_id)] == [order_id]
+
+
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/events/1"), ("GET", "/events/1/buy"), ("POST", "/users/u1/orders"), ("GET", "/test/reset"),
+])
+def test_wrong_method(api, method, path):
+    assert api.request(method, path) == (405, {"error": "method_not_allowed"})
+
+
 def test_orders_of_someone_without_any(api):
     buy_ok(api, "u1")
     assert api.orders("u2") == []
