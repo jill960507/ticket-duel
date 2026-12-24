@@ -34,6 +34,8 @@
 
 所有回應都是 JSON。兩版的路徑、狀態碼和欄位名稱必須完全一樣，共用測試才跑得過。
 
+任何一支 API 遇到伺服器錯誤時都回 500：`{"error": "internal_error"}`。
+
 1. **查剩餘張數** `GET /events/{id}`
    - 200：`{"id": 1, "name": "...", "total": 100, "remaining": 37}`
    - 404：`{"error": "not_found"}`
