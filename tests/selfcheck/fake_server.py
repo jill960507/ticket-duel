@@ -59,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
                 user_id = json.loads(body)["user_id"]
             except (ValueError, TypeError, KeyError):
                 user_id = None
-            if not isinstance(user_id, str) or not 1 <= len(user_id) <= 64:
+            if not isinstance(user_id, str) or not 1 <= len(user_id) <= 64 or re.search("[\0\ud800-\udfff]", user_id):
                 return 400, {"error": "bad_request"}
             return server.buy(user_id)
         return 404, {"error": "not_found"}
