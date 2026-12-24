@@ -30,12 +30,17 @@ def call(method, path, body=None):
 
 
 def buy(user_id):
-    """Returns "ok", or the error the server answered with."""
+    """Returns "ok", "sold_out" or "already_bought"; anything else is an answer that should not happen."""
     try:
         status, body = call("POST", f"/events/{EVENT}/buy", {"user_id": user_id})
-        return "ok" if status == 201 else body["error"]
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+    except (OSError, http.client.HTTPException, ValueError):
         return "no_valid_answer"
+    if status == 201:
+        return "ok"
+    for error in ("sold_out", "already_bought"):
+        if status == 409 and body == {"error": error}:
+            return error
+    return f"{status} {json.dumps(body)}"
 
 
 def get(path):

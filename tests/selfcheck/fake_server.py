@@ -61,7 +61,8 @@ class Handler(BaseHTTPRequestHandler):
                 user_id = None
             if not isinstance(user_id, str) or not 1 <= len(user_id) <= 64 or re.search("[\0\ud800-\udfff]", user_id):
                 return 400, {"error": "bad_request"}
-            return server.buy(user_id)
+            status, answer = server.buy(user_id)
+            return 500 if server.bug == "wrong_status" and status == 409 else status, answer
         if re.fullmatch(r"/events/1(/buy)?|/users/[^/]+/orders|/test/reset", self.path):
             return 405, {"error": "method_not_allowed"}
         return 404, {"error": "not_found"}

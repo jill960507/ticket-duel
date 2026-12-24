@@ -38,3 +38,9 @@ def test_server_without_a_lock_fails():
     assert result.returncode == 1, result.stdout + result.stderr
     assert "買到兩張的人：有" in result.stdout
     assert "不通過" in result.stderr
+
+
+def test_refusal_with_the_wrong_status_fails():
+    result = rush("wrong_status", 30)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert '其他（500 {"error": "already_bought"}）：30 筆' in result.stdout
