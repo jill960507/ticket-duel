@@ -1,10 +1,12 @@
-"""What tests/api cannot check over HTTP alone: restarting, failed database writes, and TEST_MODE being off.
+"""What tests/api cannot check over HTTP alone: restarting, failed database writes, clients that hang up, and TEST_MODE
+being off.
 
 Starts and stops its own server, so no other server may be running on PORT. Deletes all orders in DATABASE_URL.
 
     python -m pytest tests/restart --backend <django|rust>
 """
 
+import http.client
 import json
 import os
 import signal
@@ -128,6 +130,29 @@ def test_failed_write_gives_the_ticket_back(serve, db):
         assert remaining() == 100
         assert buy("unlucky")[0] == 201
         assert remaining() == 99
+
+
+def test_client_that_hangs_up_does_not_lose_a_ticket(serve, db):
+    """The ticket is taken in Redis, then the client leaves before the order is written: the order must still come."""
+
+    def wait_until(condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            assert time.monotonic() < deadline, "waited too long"
+            time.sleep(0.05)
+
+    with serve():
+        call("POST", "/test/reset")
+        with db.transaction():
+            db.execute("LOCK TABLE orders IN SHARE MODE")  # Until the end of this block, writing an order has to wait.
+            client = http.client.HTTPConnection("127.0.0.1", int(os.environ["PORT"]), timeout=10)
+            client.request("POST", "/events/1/buy", json.dumps({"user_id": "impatient"}))
+            wait_until(lambda: remaining() == 99)
+            client.close()
+            time.sleep(0.5)  # Time for the server to notice.
+        wait_until(lambda: db.execute("SELECT count(*) FROM orders").fetchone() == (1,))
+        assert remaining() == 99
+        assert buy("impatient") == (409, {"error": "already_bought"})
 
 
 def test_unique_index_is_the_last_line_of_defence(serve, db, cache):

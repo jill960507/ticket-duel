@@ -10,7 +10,7 @@
 
 在瀏覽器裡用 GitHub Codespaces 操作。
 
-1. 在 repo 首頁按綠色的 **Code** → **Codespaces** → **Create codespace on main**。機器選 2 核（預設）。第一次要等幾分鐘，等到下方終端機安裝完成。
+1. 在 repo 首頁按綠色的 **Code** → **Codespaces** → **Create codespace on main**。機器選 2 核（預設）。第一次要等幾分鐘（包含編譯 Rust 版），等到下方終端機安裝完成。
 2. 在終端機啟動伺服器，看到 `Booting worker` 就是好了。這個終端機要一直開著：
 
    ```
@@ -39,7 +39,11 @@
 
    應該看到搶到 100 筆、已買過被擋 100 筆、賣完 1800 筆、剩餘 0 張，最後一行是「結論：通過」。想換人數就在後面加數字，例如 `python scripts/rush.py 5000`。這裡只看有沒有超賣，效能以 `bench` 的結果為準。
 
-換另一版：在第一個終端機按 `Ctrl+C` 停止，再啟動另一版，其他步驟都一樣。Rust 版完成後，把 `django` 換成 `rust` 就可以。
+換成 Rust 版：在第一個終端機按 `Ctrl+C` 停止，再執行下面這行，看到 `Listening on port 8000` 就是好了。其他步驟都一樣，之前的訂單也還在。
+
+```
+bash scripts/serve.sh rust
+```
 
 ### 用完要停止並刪除
 

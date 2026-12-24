@@ -60,7 +60,7 @@ def main():
     try:
         status, _ = call("POST", "/test/reset")
     except OSError:
-        sys.exit(f"連不上 port {PORT} 的伺服器。請先在另一個終端機執行：bash scripts/serve.sh django")
+        sys.exit(f"連不上 port {PORT} 的伺服器。請先在另一個終端機執行：bash scripts/serve.sh <django|rust>")
     if status != 200:
         sys.exit(f"重設失敗（{status}）。伺服器要用 TEST_MODE=1 啟動。")
     total = get(f"/events/{EVENT}")["remaining"]
