@@ -12,6 +12,7 @@ import pytest
 import requests
 
 EVENT = 1
+QUEUE_EVENT = 3  # Has a waiting room: 10 people at a time, 30 seconds each (shared/schema.sql).
 TOTAL = 100
 
 
@@ -42,26 +43,35 @@ class Api:
     def event(self, event_id=EVENT):
         return self.request("GET", f"/events/{event_id}")
 
-    def remaining(self):
-        return self.request("GET", f"/events/{EVENT}", 200)[1]["remaining"]
+    def remaining(self, event_id=EVENT):
+        return self.request("GET", f"/events/{event_id}", 200)[1]["remaining"]
 
     def buy(self, user_id, event_id=EVENT):
         return self.request("POST", f"/events/{event_id}/buy", json={"user_id": user_id})
 
-    def buy_raw(self, body):
+    def post_raw(self, path, body):
         """Sends the body bytes as they are, for input that is not valid."""
-        return self.request("POST", f"/events/{EVENT}/buy", data=body, headers={"Content-Type": "application/json"})
+        return self.request("POST", path, data=body, headers={"Content-Type": "application/json"})
+
+    def join(self, user_id, event_id=QUEUE_EVENT):
+        return self.request("POST", f"/events/{event_id}/queue", json={"user_id": user_id})
+
+    def place(self, user_id, event_id=QUEUE_EVENT):
+        return self.request("GET", f"/events/{event_id}/queue/{quote(user_id, safe='')}")
 
     def orders(self, user_id):
         return self.request("GET", f"/users/{quote(user_id, safe='')}/orders", 200)[1]
 
     def buy_together(self, user_ids):
-        """One thread per entry; all wait for each other and then send at the same moment."""
+        return self.together(self.buy, user_ids)
+
+    def together(self, action, user_ids):
+        """One thread per entry; all wait for each other and then start at the same moment."""
         barrier = Barrier(len(user_ids))
 
         def one(user_id):
             barrier.wait()
-            return self.buy(user_id)
+            return action(user_id)
 
         with ThreadPoolExecutor(len(user_ids)) as pool:
             return list(pool.map(one, user_ids))

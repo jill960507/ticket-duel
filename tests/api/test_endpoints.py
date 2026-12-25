@@ -57,6 +57,7 @@ def test_buy_event_not_found(api, event_id):
     assert api.orders("u1") == []
 
 
+@pytest.mark.parametrize("path", ["/events/1/buy", "/events/3/buy", "/events/3/queue"])
 @pytest.mark.parametrize("body", [
     pytest.param(json.dumps(value), id=name) for name, value in {
         "no user_id": {},
@@ -76,8 +77,8 @@ def test_buy_event_not_found(api, event_id):
     pytest.param(r'{"user_id": "u\u0000"}', id="NUL"),
     pytest.param(r'{"user_id": "u\ud800"}', id="half a surrogate pair"),
 ])
-def test_buy_bad_request(api, body):
-    assert api.buy_raw(body) == BAD_REQUEST
+def test_bad_request(api, path, body):
+    assert api.post_raw(path, body) == BAD_REQUEST
     assert api.remaining() == 100
 
 
@@ -97,6 +98,7 @@ def test_orders_of_unusual_user_ids(api, user_id):
 
 @pytest.mark.parametrize("method, path", [
     ("POST", "/events/1"), ("GET", "/events/1/buy"), ("POST", "/users/u1/orders"), ("GET", "/test/reset"),
+    ("GET", "/events/3/queue"), ("POST", "/events/3/queue/u1"),
 ])
 def test_wrong_method(api, method, path):
     assert api.request(method, path) == (405, {"error": "method_not_allowed"})

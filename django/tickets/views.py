@@ -56,6 +56,13 @@ def event(request, event_id):
     )
 
 
+def _no_stock_data(request, event_id):
+    """Redis knows nothing about this event: either it does not exist, or its stock got lost."""
+    if Event.objects.filter(id=event_id).exists():
+        raise stock.NoStockData(event_id)
+    return not_found(request)
+
+
 def _read_user_id(request):
     """The user_id in the body, or None when the request is not valid."""
     try:
@@ -79,9 +86,9 @@ def buy(request, event_id):
 
     result = stock.take(event_id, user_id)
     if result == "no_stock_data":
-        if Event.objects.filter(id=event_id).exists():
-            raise stock.NoStockData(event_id)
-        return not_found(request)
+        return _no_stock_data(request, event_id)
+    if result == "not_admitted":
+        return _error(403, result)
     if result != "ok":  # "sold_out" or "already_bought"
         return _error(409, result)
 
@@ -95,6 +102,32 @@ def buy(request, event_id):
         stock.put_back(event_id, forget_buyer=user_id)
         raise
     return JsonResponse({"order_id": order.id}, status=201)
+
+
+def _queue(request, event_id, user_id, action):
+    result, number = stock.queue(event_id, user_id, action)
+    if result == "waiting":
+        return JsonResponse({"status": result, "position": number})
+    if result == "admitted":
+        return JsonResponse({"status": result, "seconds_left": number})
+    if result == "no_stock_data":
+        return _no_stock_data(request, event_id)
+    if result == "no_queue":
+        return not_found(request)
+    return _error(404 if result == "not_in_queue" else 409, result)  # 409: "sold_out" or "already_bought"
+
+
+@allow("POST")
+def join_queue(request, event_id):
+    user_id = _read_user_id(request)
+    if user_id is None:
+        return bad_request(request)
+    return _queue(request, event_id, user_id, "join")
+
+
+@allow("GET")
+def queue_place(request, event_id, user_id):
+    return _queue(request, event_id, user_id, "check")
 
 
 @allow("GET")

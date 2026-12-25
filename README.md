@@ -40,6 +40,25 @@
 
    應該看到搶到 100 筆、已買過被擋 100 筆、賣完 1800 筆、剩餘 0 張，最後一行是「結論：通過」。想換人數就在後面加數字，例如 `python scripts/rush.py 5000`。這裡只看有沒有超賣，效能以 `bench` 的結果為準。
 
+6. 試排隊室。活動 3 要先排隊，輪到才能搶。先直接搶，會看到 `not_admitted`：
+
+   ```
+   curl -X POST localhost:8000/events/3/buy -d '{"user_id":"me"}'
+   ```
+
+   加入排隊，前 10 人會直接看到 `admitted`，之後 30 秒內再搶一次就會成功：
+
+   ```
+   curl -X POST localhost:8000/events/3/queue -d '{"user_id":"me"}'
+   ```
+
+   想看排隊的樣子，就一次放 12 個人進去，最後兩人會是 `waiting`。等 30 秒再查 `p12`，就輪到他了：
+
+   ```
+   for n in $(seq 12); do curl -X POST localhost:8000/events/3/queue -d "{\"user_id\":\"p$n\"}"; echo; done
+   curl localhost:8000/events/3/queue/p12
+   ```
+
 換成 Rust 版：在第一個終端機按 `Ctrl+C` 停止，再執行下面這行，看到 `Listening on port 8000` 就是好了。其他步驟都一樣，之前的訂單也還在。
 
 ```

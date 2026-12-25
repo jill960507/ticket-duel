@@ -23,6 +23,7 @@ import redis
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_URL = f"http://127.0.0.1:{os.environ['PORT']}"
+QUEUE = "/events/3/queue"
 KEYS = ["event:1:remaining", "event:1:buyers"]
 
 
@@ -130,6 +131,34 @@ def test_failed_write_gives_the_ticket_back(serve, db):
         assert remaining() == 100
         assert buy("unlucky")[0] == 201
         assert remaining() == 99
+
+
+def test_failed_write_of_an_admitted_person_means_queueing_again(serve, db):
+    with serve():
+        call("POST", "/test/reset")
+        for n in range(11):
+            call("POST", QUEUE, {"user_id": f"u{n}"})
+        db.execute("ALTER TABLE orders ADD CONSTRAINT refuse_writes CHECK (false) NOT VALID")
+        try:
+            assert call("POST", "/events/3/buy", {"user_id": "u0"}) == (500, {"error": "internal_error"})
+        finally:
+            db.execute("ALTER TABLE orders DROP CONSTRAINT refuse_writes")
+        assert call("GET", "/events/3")[1]["remaining"] == 100
+        assert call("GET", f"{QUEUE}/u0") == (404, {"error": "not_in_queue"})
+        assert call("GET", f"{QUEUE}/u10")[1]["status"] == "admitted"
+        assert call("POST", QUEUE, {"user_id": "u0"}) == (200, {"status": "waiting", "position": 1})
+
+
+def test_restart_empties_the_waiting_room(serve):
+    with serve():
+        call("POST", "/test/reset")
+        for n in range(11):
+            call("POST", QUEUE, {"user_id": f"u{n}"})
+
+    with serve():
+        for n in (0, 10):
+            assert call("GET", f"{QUEUE}/u{n}") == (404, {"error": "not_in_queue"})
+        assert call("POST", QUEUE, {"user_id": "u10"})[1]["status"] == "admitted"
 
 
 def test_client_that_hangs_up_does_not_lose_a_ticket(serve, db):
