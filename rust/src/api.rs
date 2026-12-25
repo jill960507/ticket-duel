@@ -11,12 +11,12 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::App;
 use crate::error::ApiError;
-use crate::stock::Take;
+use crate::stock::{Place, QueueAction, Take};
 
 const MAX_USER_ID_LENGTH: usize = 64;
 const MAX_BODY_BYTES: usize = 2_621_440; // Django's default. A longer body is a bad_request in both versions.
@@ -37,6 +37,17 @@ pub fn router(app: App, test_mode: bool) -> Router {
         .route(
             "/events/{event_id}/buy",
             post(buy).fallback(event_post_only),
+        )
+        .route(
+            "/events/{event_id}/queue",
+            post(join_queue).fallback(event_post_only),
+        )
+        // The star also takes slashes: a user_id may contain them.
+        .route(
+            "/events/{event_id}/queue/{*user_id}",
+            get(queue_place)
+                .head(event_get_only)
+                .fallback(event_get_only),
         )
         .route(
             "/users/{user_id}/orders",
@@ -69,8 +80,13 @@ impl<S: Send + Sync> FromRequestParts<S> for EventId {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        match Path::<String>::from_request_parts(parts, state).await {
-            Ok(Path(text)) => Self::parse(&text),
+        // Picked by name, because some paths have a {user_id} too.
+        #[derive(Deserialize)]
+        struct Params {
+            event_id: String,
+        }
+        match Path::<Params>::from_request_parts(parts, state).await {
+            Ok(Path(params)) => Self::parse(&params.event_id),
             Err(_) => Err(ApiError::NotFound), // For example %FF, which is not text.
         }
     }
@@ -103,6 +119,19 @@ fn no_stock_data(event_id: i64) -> ApiError {
     ApiError::Internal(format!("no stock data for event {event_id}"))
 }
 
+/// Redis knows nothing about this event: either it does not exist, or its stock got lost.
+async fn unknown_event(app: &App, event_id: i64) -> Result<ApiError, ApiError> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = $1)")
+        .bind(event_id)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(if exists {
+        no_stock_data(event_id)
+    } else {
+        ApiError::NotFound
+    })
+}
+
 /// The user_id in the body, or `None` when the request is not valid. Here `?` returns `None` early.
 fn read_user_id(body: &[u8]) -> Option<String> {
     // Not `#[derive(Deserialize)] struct Body { user_id: String }`: serde would also fill that from a list, ["u1"].
@@ -119,16 +148,19 @@ fn read_user_id(body: &[u8]) -> Option<String> {
     (length_ok && !user_id.contains('\0')).then_some(user_id)
 }
 
+fn user_id_from(body: Result<Bytes, BytesRejection>) -> Result<String, ApiError> {
+    body.ok()
+        .and_then(|body| read_user_id(&body))
+        .ok_or(ApiError::BadRequest)
+}
+
 /// Reads the body as bytes, not with axum's `Json`: that one insists on a Content-Type header and has its own errors.
 async fn buy(
     State(app): State<App>,
     EventId(event_id): EventId,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let user_id = body
-        .ok()
-        .and_then(|body| read_user_id(&body))
-        .ok_or(ApiError::BadRequest)?;
+    let user_id = user_id_from(body)?;
     let event_id = event_id.ok_or(ApiError::NotFound)?;
 
     // When a client hangs up, axum drops the handler: it stops for good at the `.await` it was waiting on. That could be
@@ -145,18 +177,8 @@ async fn sell_ticket(app: App, event_id: i64, user_id: String) -> Result<i64, Ap
         Take::Ok => {}
         Take::AlreadyBought => return Err(ApiError::AlreadyBought),
         Take::SoldOut => return Err(ApiError::SoldOut),
-        Take::NoStockData => {
-            let exists: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = $1)")
-                    .bind(event_id)
-                    .fetch_one(&app.db)
-                    .await?;
-            return Err(if exists {
-                no_stock_data(event_id)
-            } else {
-                ApiError::NotFound
-            });
-        }
+        Take::NotAdmitted => return Err(ApiError::NotAdmitted),
+        Take::NoStockData => return Err(unknown_event(&app, event_id).await?),
     }
 
     let written =
@@ -178,6 +200,44 @@ async fn sell_ticket(app: App, event_id: i64, user_id: String) -> Result<i64, Ap
             app.stock.put_back(event_id, Some(&user_id)).await?;
             Err(error.into())
         }
+    }
+}
+
+/// Not in a spawned task like `buy`: the script is the only step, so a client that hangs up leaves nothing half done.
+async fn join_queue(
+    State(app): State<App>,
+    EventId(event_id): EventId,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let user_id = user_id_from(body)?;
+    queue(&app, event_id, &user_id, QueueAction::Join).await
+}
+
+async fn queue_place(
+    State(app): State<App>,
+    EventId(event_id): EventId,
+    Path((_, user_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    queue(&app, event_id, &user_id, QueueAction::Check).await
+}
+
+async fn queue(
+    app: &App,
+    event_id: Option<i64>,
+    user_id: &str,
+    action: QueueAction,
+) -> Result<Json<Value>, ApiError> {
+    let event_id = event_id.ok_or(ApiError::NotFound)?;
+    match app.stock.queue(event_id, user_id, action).await? {
+        Place::Waiting(position) => Ok(Json(json!({ "status": "waiting", "position": position }))),
+        Place::Admitted(seconds) => Ok(Json(
+            json!({ "status": "admitted", "seconds_left": seconds }),
+        )),
+        Place::NotInQueue => Err(ApiError::NotInQueue),
+        Place::AlreadyBought => Err(ApiError::AlreadyBought),
+        Place::SoldOut => Err(ApiError::SoldOut),
+        Place::NoQueue => Err(ApiError::NotFound),
+        Place::NoStockData => Err(unknown_event(app, event_id).await?),
     }
 }
 
