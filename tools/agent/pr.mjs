@@ -5,7 +5,7 @@
 //   open <branch> <title> <body-file> [labels] [--no-review]   draft PR + labels + review request (skip with --no-review until done); prints the number
 //   status <n>        one screen: draft, head, review verdict for head, CI, next action, open findings
 //   wait <n> [sec]    poll until the head commit has been reviewed (default 600 s), then status
-//   ci <n> [sec]      poll until CI of the head has finished (default 300 s), then status
+//   ci <n> [sec]      poll until CI of the head has finished (default 900 s), then status
 //   reply <n> <comment-id> <body-file>            reply under a review comment
 //   rereview <n>      ask Codex to review again
 //   ready <n> | draft <n>
@@ -356,7 +356,7 @@ async function main([command, ...args]) {
     }
     case 'state': return state();
     case 'status': return printStatus(prContext(n));
-    case 'ci': return printStatus(await poll(n, c => ['success', 'failure', 'not-needed'].includes(c.ci), 15, args[1] ?? 300));
+    case 'ci': return printStatus(await poll(n, c => ['success', 'failure', 'not-needed'].includes(c.ci), 15, args[1] ?? 900));
     case 'wait': return printStatus(await poll(n, reviewed, 20, args[1] ?? 600));
     case 'reply': return gh(`${repo()}/pulls/${n}/comments/${args[1]}/replies`, { method: 'POST', raw: { body: '@' + args[2] }, jq: '.id' });
     case 'rereview': return askReview(n);
@@ -366,7 +366,7 @@ async function main([command, ...args]) {
       if (pr.state !== 'open') fail(`not shipped: #${n} is already ${pr.state}`);
       if (!['ready', 'wait-ci', 'merge'].includes(next.action)) fail(`not shipped: ${next.why}`);
       if (next.action === 'ready') setDraft(n, false);
-      await main(['ci', n, args.slice(1).find(arg => /^\d+$/.test(arg)) ?? '300']);
+      await main(['ci', n, args.slice(1).find(arg => /^\d+$/.test(arg)) ?? '900']);
       return merge(n, { deploy: !args.includes('--no-deploy') });
     }
     case 'ready': return setDraft(n, false);

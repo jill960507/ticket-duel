@@ -155,6 +155,12 @@ test('ci.yml has the release check exactly when config.json has a release branch
   if (CONFIG.releaseBranch) assert.ok(ci.includes(`BASE: ${CONFIG.baseBranch}\n`) && ci.includes(`base.ref == '${CONFIG.releaseBranch}'`));
 });
 
+test('ci.yml has one job, named as the merge gate expects, and no step may fail unnoticed', () => {
+  const ci = readFileSync('.github/workflows/ci.yml', 'utf8').replace(/\r/g, '');
+  assert.deepEqual([...ci.split('\njobs:\n')[1].matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), CONFIG.releaseBranch ? ['test', 'release'] : ['test']);
+  assert.doesNotMatch(ci, /continue-on-error/);
+});
+
 // A local bare remote with dev and a feature branch, for the "review still covers the head" checks.
 function repo() {
   const root = mkdtempSync(join(tmpdir(), 'pr-'));
