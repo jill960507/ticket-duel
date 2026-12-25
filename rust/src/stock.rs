@@ -1,4 +1,4 @@
-//! Ticket stock in Redis. Key names and the buying rules are in shared/buy.lua.
+//! Ticket stock and waiting room in Redis. Key names and the rules are in shared/buy.lua and shared/queue.lua.
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{AsyncCommands, Client, Script};
@@ -7,13 +7,34 @@ use sqlx::PgPool;
 use crate::error::ApiError;
 
 const BUY: &str = include_str!("../../shared/buy.lua");
+const QUEUE: &str = include_str!("../../shared/queue.lua");
 const RESTOCK: &str = include_str!("../../shared/restock.lua");
 
-/// The four results of shared/buy.lua.
+/// The results of shared/buy.lua.
 pub enum Take {
     Ok,
     AlreadyBought,
     SoldOut,
+    NotAdmitted,
+    NoStockData,
+}
+
+/// What to do in shared/queue.lua. Only `Join` can add someone.
+pub enum QueueAction {
+    Join,
+    Check,
+}
+
+/// The results of shared/queue.lua. The number is part of the only two results that have one.
+pub enum Place {
+    /// Holds the position in line; 1 = next.
+    Waiting(i64),
+    /// Holds the seconds left to buy.
+    Admitted(i64),
+    NotInQueue,
+    AlreadyBought,
+    SoldOut,
+    NoQueue,
     NoStockData,
 }
 
@@ -24,11 +45,9 @@ pub struct Stock {
     redis: ConnectionManager,
 }
 
-fn keys(event_id: i64) -> [String; 2] {
-    [
-        format!("event:{event_id}:remaining"),
-        format!("event:{event_id}:buyers"),
-    ]
+/// As many keys as names. `N` is known while compiling, so `let [a, b] = keys(id, ["a", "b"])` cannot go wrong.
+fn keys<const N: usize>(event_id: i64, names: [&str; N]) -> [String; N] {
+    names.map(|name| format!("event:{event_id}:{name}"))
 }
 
 impl Stock {
@@ -44,14 +63,17 @@ impl Stock {
 
     /// `None` when Redis has no stock data for this event.
     pub async fn remaining(&self, event_id: i64) -> redis::RedisResult<Option<i64>> {
-        let [remaining_key, _] = keys(event_id);
+        let [remaining_key] = keys(event_id, ["remaining"]);
         // Sending needs a `mut` connection. The clone is a second handle on the same connection, not a new one.
         self.redis.clone().get(remaining_key).await
     }
 
     pub async fn take(&self, event_id: i64, user_id: &str) -> Result<Take, ApiError> {
         let result: String = Script::new(BUY)
-            .key(&keys(event_id))
+            .key(&keys(
+                event_id,
+                ["remaining", "buyers", "queue_rules", "admitted"],
+            ))
             .arg(user_id)
             .invoke_async(&mut self.redis.clone())
             .await?;
@@ -59,8 +81,39 @@ impl Stock {
             "ok" => Ok(Take::Ok),
             "already_bought" => Ok(Take::AlreadyBought),
             "sold_out" => Ok(Take::SoldOut),
+            "not_admitted" => Ok(Take::NotAdmitted),
             "no_stock_data" => Ok(Take::NoStockData),
             other => Err(ApiError::Internal(format!("buy.lua returned {other:?}"))),
+        }
+    }
+
+    pub async fn queue(
+        &self,
+        event_id: i64,
+        user_id: &str,
+        action: QueueAction,
+    ) -> Result<Place, ApiError> {
+        let (result, number): (String, i64) = Script::new(QUEUE)
+            .key(&keys(
+                event_id,
+                ["remaining", "buyers", "queue_rules", "waiting", "admitted"],
+            ))
+            .arg(user_id)
+            .arg(match action {
+                QueueAction::Join => "join",
+                QueueAction::Check => "check",
+            })
+            .invoke_async(&mut self.redis.clone())
+            .await?;
+        match result.as_str() {
+            "waiting" => Ok(Place::Waiting(number)),
+            "admitted" => Ok(Place::Admitted(number)),
+            "not_in_queue" => Ok(Place::NotInQueue),
+            "already_bought" => Ok(Place::AlreadyBought),
+            "sold_out" => Ok(Place::SoldOut),
+            "no_queue" => Ok(Place::NoQueue),
+            "no_stock_data" => Ok(Place::NoStockData),
+            other => Err(ApiError::Internal(format!("queue.lua returned {other:?}"))),
         }
     }
 
@@ -72,30 +125,44 @@ impl Stock {
     ) -> redis::RedisResult<()> {
         // `None` sends no argument at all, which is how restock.lua knows to keep the buyer.
         Script::new(RESTOCK)
-            .key(&keys(event_id))
+            .key(&keys(event_id, ["remaining", "buyers"]))
             .arg(forget_buyer)
             .invoke_async(&mut self.redis.clone())
             .await
     }
 
-    /// Overwrites Redis with what the database says. Only safe while nobody is buying.
+    /// Overwrites Redis with what the database says, and empties the waiting rooms. Only safe while nobody is buying.
     pub async fn rebuild(&self, db: &PgPool) -> Result<(), ApiError> {
-        let events: Vec<(i64, i32)> = sqlx::query_as("SELECT id, total FROM events")
-            .fetch_all(db)
-            .await?;
-        for (event_id, total) in events {
+        // A column that can be NULL has to be read as an `Option`.
+        let events: Vec<(i64, i32, Option<i32>, Option<i32>)> =
+            sqlx::query_as("SELECT id, total, queue_slots, queue_seconds FROM events")
+                .fetch_all(db)
+                .await?;
+        for (event_id, total, queue_slots, queue_seconds) in events {
             let buyers: Vec<String> =
                 sqlx::query_scalar("SELECT user_id FROM orders WHERE event_id = $1")
                     .bind(event_id)
                     .fetch_all(db)
                     .await?;
-            let [remaining_key, buyers_key] = keys(event_id);
+            let [
+                remaining_key,
+                buyers_key,
+                rules_key,
+                waiting_key,
+                admitted_key,
+            ] = keys(
+                event_id,
+                ["remaining", "buyers", "queue_rules", "waiting", "admitted"],
+            );
             let mut pipe = redis::pipe();
             pipe.atomic()
                 .set(remaining_key, i64::from(total) - buyers.len() as i64)
-                .del(&buyers_key);
+                .del(&[&buyers_key, &rules_key, &waiting_key, &admitted_key]);
             if !buyers.is_empty() {
                 pipe.sadd(&buyers_key, buyers);
+            }
+            if let (Some(slots), Some(seconds)) = (queue_slots, queue_seconds) {
+                pipe.hset_multiple(&rules_key, &[("slots", slots), ("seconds", seconds)]);
             }
             pipe.exec_async(&mut self.redis.clone()).await?;
         }

@@ -16,6 +16,8 @@ pub enum ApiError {
     MethodNotAllowed(&'static str),
     AlreadyBought,
     SoldOut,
+    NotAdmitted,
+    NotInQueue,
     /// Holds the reason, which goes to the log and never to the client.
     Internal(String),
 }
@@ -39,6 +41,8 @@ impl IntoResponse for ApiError {
             Self::MethodNotAllowed(_) => (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed"),
             Self::AlreadyBought => (StatusCode::CONFLICT, "already_bought"),
             Self::SoldOut => (StatusCode::CONFLICT, "sold_out"),
+            Self::NotAdmitted => (StatusCode::FORBIDDEN, "not_admitted"),
+            Self::NotInQueue => (StatusCode::NOT_FOUND, "not_in_queue"),
             Self::Internal(reason) => {
                 eprintln!("internal error: {reason}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
