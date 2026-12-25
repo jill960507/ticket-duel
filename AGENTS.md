@@ -20,7 +20,7 @@
 ## 工作方式
 
 - 只有 `main` 一個長期分支，PR 一律開到 `main`，不直接推送。專案不部署，沒有測試區和正式區。
-- 一個 issue 一個分支一個 PR。分支名 `<agent>/<issue號>-<簡述>`，例如 `claude/12-login-page`。
+- 一個 issue 一個分支一個 PR。要不要另開討論串或子代理，看 `docs/AGENT_PLAYBOOK.md` 第 7 節。分支名 `<agent>/<issue號>-<簡述>`，例如 `claude/12-login-page`。
 - 只做 issue 寫的範圍。發現別的問題，開新 issue，不順手改。
 - 自己寫的 PR 不自己審。
 

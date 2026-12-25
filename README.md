@@ -5,6 +5,7 @@
 - 規格：[docs/spec.md](docs/spec.md)
 - 進度：[docs/ROADMAP.md](docs/ROADMAP.md) 與 issue
 - 壓測：Actions 的 `bench` 流程，手動觸發
+- 比較結果：[docs/RESULTS.md](docs/RESULTS.md)
 
 ## 自己搶票（不用安裝軟體）
 
