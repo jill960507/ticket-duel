@@ -8,6 +8,8 @@ class Event(models.Model):
     id = models.BigIntegerField(primary_key=True)
     name = models.TextField()
     total = models.IntegerField()
+    queue_slots = models.IntegerField(null=True)  # Both empty: no waiting room.
+    queue_seconds = models.IntegerField(null=True)
 
     class Meta:
         managed = False

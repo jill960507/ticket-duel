@@ -16,5 +16,14 @@ CREATE TABLE IF NOT EXISTS orders (
     CONSTRAINT orders_event_user_key UNIQUE (event_id, user_id)
 );
 
-INSERT INTO events (id, name, total) VALUES (1, 'Ticket Duel Live', 100)
+-- The waiting room: how many people may buy at the same time, and for how many seconds each. Both empty = no waiting room.
+-- Added separately, so that a database made before the waiting room existed gets them too.
+ALTER TABLE events
+    ADD COLUMN IF NOT EXISTS queue_slots   integer CHECK (queue_slots > 0),
+    ADD COLUMN IF NOT EXISTS queue_seconds integer CHECK (queue_seconds > 0)
+        CONSTRAINT events_queue_both_or_neither CHECK ((queue_slots IS NULL) = (queue_seconds IS NULL));
+
+INSERT INTO events (id, name, total, queue_slots, queue_seconds) VALUES
+    (1, 'Ticket Duel Live', 100, NULL, NULL),
+    (3, 'Ticket Duel Live with a waiting room', 100, 10, 30)
 ON CONFLICT (id) DO NOTHING;

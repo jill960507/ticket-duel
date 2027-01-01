@@ -21,6 +21,8 @@ register_converter(AnyText, "text")
 urlpatterns = [
     path("events/<int:event_id>", views.event),
     path("events/<int:event_id>/buy", views.buy),
+    path("events/<int:event_id>/queue", views.join_queue),
+    path("events/<int:event_id>/queue/<text:user_id>", views.queue_place),
     path("users/<text:user_id>/orders", views.user_orders),
 ]
 if settings.TEST_MODE:
